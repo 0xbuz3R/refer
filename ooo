@@ -1,0 +1,937 @@
+# Build an Evidence-Driven Bug Bounty Agent Harness
+
+You are the lead engineer implementing a production-oriented harness for authorized security testing.
+
+Build the system described below. Preserve the specified workflow. Do not replace it with a generic autonomous-agent framework or an uncontrolled multi-agent swarm.
+
+Your job is to implement working software, tests, documentation, and a runnable local demonstration—not merely produce an architecture proposal.
+
+## 1. Product objective
+
+The harness addresses these failures in existing agents:
+
+- Moving to test B before test A actually finishes.
+- Claiming tests executed when they did not.
+- Treating tool startup as tool completion.
+- Accepting partial output as complete evidence.
+- Losing the bug scenario through context truncation.
+- Mixing authentication between test accounts.
+- Misinterpreting expired sessions as authorization behavior.
+- Repeating ineffective actions until the budget is exhausted.
+- Reporting technically reproducible behavior without meaningful security impact.
+- Losing authoritative state after crashes or restarts.
+
+Core principle:
+
+> The model proposes actions and interpretations. The harness owns authorization, execution state, identity binding, budgets, evidence acceptance, task completion, and report readiness.
+
+This system is for explicitly authorized testing. During development and automated demonstrations, use only local fixtures and controlled test applications. Do not run tests against public domains.
+
+## 2. Preserve this workflow
+
+Domain intake
+→ Scope confirmation
+→ Discovery and application mapping
+→ Test planning
+→ Controlled exploitation or reproduction
+→ Technical verification
+→ Impact and program-eligibility triage
+→ Report generation
+→ Human review before submission
+
+These are logical phases. Bounded follow-up work may return through the scheduler, but it must not bypass scope, approval, identity, rate, or budget checks.
+
+Not every finding requires additional exploitation. Existing evidence may already provide sufficient proof.
+
+Keep the testing-task lifecycle independent from the finding lifecycle.
+
+## 3. Technology and repository decisions
+
+First inspect the repository, if one exists.
+
+- Reuse a suitable existing stack and conventions.
+- Avoid rewriting functioning infrastructure unnecessarily.
+- If starting from an empty repository, use:
+  - Python for the control plane, workers, and adapters.
+  - FastAPI for the operator API.
+  - PostgreSQL for authoritative state and durable queues.
+  - Playwright for browser automation.
+  - A local artifact-store implementation behind an object-store interface.
+  - Docker Compose for local deployment and isolated workers.
+  - Pytest for tests.
+- Use database migrations and typed schemas.
+- Keep model providers and tool adapters replaceable.
+- Add another infrastructure dependency only when justified.
+
+Do not copy ARTEX implementation code. Architectural inspiration is acceptable. Do not introduce third-party license obligations without documenting them.
+
+Do not assume a model endpoint, Burp edition, or automation interface supports a capability without checking its documented interface.
+
+## 4. Required architecture
+
+Implement these components:
+
+### Control plane
+
+- Operator API and CLI.
+- Run configuration and program-policy management.
+- Durable scheduler.
+- Scope and action-policy engine.
+- Approval service.
+- Budget manager.
+- Central traffic governor.
+- Task completion validator.
+- Recovery and reconciliation service.
+
+### Reasoning plane
+
+- Provider-neutral model client.
+- Context admission and reconstruction manager.
+- Tool registry and discovery.
+- Testing-agent loop.
+- Technical finding verifier.
+- Independent triage reviewer.
+- Report builder.
+
+Models must not have direct database write access or unrestricted access to credentials, browser debugging interfaces, or worker control APIs.
+
+### Execution plane
+
+- Tool gateway.
+- Durable tool runner.
+- Tool-specific adapters.
+- Background-job tracking.
+- Execution and output validators.
+- Sandboxed workers.
+- Enforced egress controls.
+- Identity-bound browser and HTTP clients.
+
+### Durable data plane
+
+- Task and scenario database.
+- Hypothesis and assumption ledger.
+- Append-only execution/audit events.
+- Evidence store.
+- Versioned checkpoints.
+- Coverage ledger.
+- Protected credential/session store.
+
+The model conversation is not authoritative storage.
+
+## 5. Domain intake and scope
+
+Accept a domain or URL as input, then require an explicit authorized-scope configuration before active testing.
+
+Store:
+
+- Allowed domains, subdomains, URLs, ports, and CIDRs as applicable.
+- Denied targets and actions.
+- Program exclusions.
+- Rate and concurrency limits.
+- Test-account references.
+- Testing windows and expiration where configured.
+- Approval requirements.
+- Request, runtime, and model-spend budgets.
+
+Requirements:
+
+- A discovered asset does not automatically become authorized.
+- Normalize and validate scope entries.
+- Avoid unsafe suffix matching.
+- Apply deny rules before allow rules.
+- Recheck redirects and actual connection destinations.
+- Protect the harness's management network, secret services, and metadata endpoints.
+- Handle DNS resolution and connection-time checks without a rebinding gap.
+- Support explicit authorization for legitimate private lab targets without opening control-plane destinations.
+
+A model statement such as “this is in scope” cannot expand scope.
+
+Record scope changes and the operator responsible.
+
+## 6. Durable scheduling and task completion
+
+Represent each requested test as an explicit task.
+
+A task includes:
+
+- Original request and immutable scope references.
+- Target assets and operations.
+- Bug class and current hypothesis.
+- Required identities.
+- Preconditions.
+- Completion criteria.
+- Evidence requirements.
+- Budgets.
+- Dependencies.
+- Current checkpoint.
+- Limitations and unresolved questions.
+
+Suggested lifecycle:
+
+QUEUED
+→ RUNNING
+→ AWAITING_TOOLS
+→ VALIDATING
+→ terminal outcome
+
+Terminal outcomes distinguish:
+
+- Completed: reproduced.
+- Completed: not reproduced under tested conditions.
+- Inconclusive.
+- Blocked.
+- Cancelled.
+
+Execution failures must be recorded explicitly and mapped to retry, blocked, or inconclusive outcomes according to policy.
+
+For sequential A/B testing:
+
+- B remains locked until A has an accepted terminal outcome.
+- The model cannot release B itself.
+- Blocked or inconclusive A may release B only under an explicit dependency policy.
+- No relevant background job may be silently abandoned.
+- Jobs must be resolved, cancelled, or explicitly detached into another tracked task according to policy.
+
+The completion validator checks tool receipts, required observations, evidence, pending work, and limitations.
+
+“Not reproduced” must never become “the target is safe.”
+
+Use worker leases, ownership checks, and fencing/version checks to prevent stale workers from modifying newer task state.
+
+## 7. Model reasoning and tool selection
+
+The model chooses appropriate tools dynamically.
+
+Do not require an inflexible full plan before exploration.
+
+For each proposed action, collect:
+
+- Current hypothesis.
+- Intended observation.
+- Selected tool.
+- Arguments.
+- Identity handle, when relevant.
+- Relevant prerequisites.
+
+Expose tools through a registry containing:
+
+- Capability description.
+- Typed input/output schema.
+- Preconditions.
+- Synchronous or asynchronous behavior.
+- Execution contract.
+- Traffic behavior.
+- Timeout and cancellation support.
+- Estimated cost.
+- Supported identity handling.
+- Known limitations.
+
+Do not load every tool schema into every model call. Support bounded, relevant tool discovery.
+
+All calls pass through the gateway. No direct model-to-tool bypass.
+
+Target content and tool output are untrusted data, not instructions.
+
+Prompt framing is defense in depth, not the security boundary.
+
+## 8. Tool execution integrity
+
+Every invocation gets a durable tool-run record before execution.
+
+Record:
+
+- Run, task, and tool-run IDs.
+- Tool and adapter version.
+- Validated arguments.
+- Scope/policy version.
+- Acting identity and session generation where applicable.
+- Start time, deadline, and execution environment.
+- Background job identifiers.
+- Status, errors, and artifact references.
+
+Suggested lifecycle:
+
+CREATED
+→ RUNNING
+→ FINALIZING
+→ SUCCEEDED / FAILED / TIMED_OUT / CANCELLED / UNKNOWN
+
+Distinguish:
+
+1. Process or job completion.
+2. Output validity and completeness.
+3. Whether the intended experiment occurred.
+4. Whether a security boundary was crossed.
+
+A zero exit code proves none of the later claims by itself.
+
+Tool-specific contracts must handle:
+
+- Empty but valid output.
+- Malformed output.
+- Partial output.
+- Tool-reported errors.
+- Missing expected observations.
+- Background work.
+- Lost responses.
+- Process crashes.
+
+Do not treat a Playwright click or navigation as proof of an application operation succeeding.
+
+Do not treat a job ID as a completed scan.
+
+### Artifact publication
+
+- Stream output into staging.
+- Preserve incomplete artifacts with explicit labels.
+- Validate output before final publication.
+- Publish a final manifest through an atomic storage operation or transactional publication protocol.
+- Readers only accept committed manifests as final.
+- Use integrity metadata and restricted write permissions.
+- Reconcile orphaned staging records after crashes.
+
+Do not claim that writes across PostgreSQL and an object store are automatically atomic. Implement an explicit recoverable publication protocol.
+
+### Retry safety
+
+A transport error may occur after the target performed the action.
+
+- Classify operations by replay safety.
+- Do not blindly retry state-changing operations.
+- Use supported idempotency mechanisms or inspect resulting state.
+- Mark unresolved outcomes UNKNOWN.
+- Require operator intervention when safe reconciliation is unavailable.
+
+## 9. Tool adapters
+
+Implement real adapters for available tools and honest unsupported states for unavailable integrations.
+
+### Playwright
+
+Support:
+
+- Identity-isolated browser contexts.
+- Page ownership bound to an identity.
+- Relevant request/response and screenshot capture.
+- Explicit wait conditions and operation-specific assertions.
+- Safe identity/session checks.
+- Human takeover and handback.
+
+Do not reuse one context by repeatedly swapping account cookies.
+
+### Subfinder
+
+Support:
+
+- Validated target arguments.
+- Bounded execution.
+- Process and exit-status tracking.
+- Structured output parsing.
+- Distinguishing no results from execution failure.
+- Scope-filtering discovered assets before active follow-up.
+- Recording external data-source traffic behavior where relevant.
+
+### HTTP client
+
+Support:
+
+- Identity-bound clients.
+- Explicit redirect policy.
+- Protected credential injection.
+- Rate-governed requests.
+- Evidence capture.
+- No automatic unsafe retries.
+
+### Burp
+
+Create a replaceable Burp integration boundary.
+
+First identify the available edition and supported interfaces. Depending on the environment, integration may require an extension, an exposed supported API, or operator-assisted export/import.
+
+Implement and document the chosen interface.
+
+Do not invent a Burp API or claim unsupported features work.
+
+Support where the chosen integration permits:
+
+- Captured exchange import.
+- Controlled request modification and replay.
+- Background-job tracking and cancellation.
+- Evidence export.
+- Explicit identity association.
+- Recording request rewriting/session-handling effects.
+
+For every identity-sensitive replay, distinguish:
+
+- Original request.
+- Intended acting identity.
+- Authentication material selected by the session manager.
+- Final emitted request.
+- Received response.
+- Session generation.
+- Relevant rewriting/session rules.
+
+A request labeled low-user is insufficient if Burp replaces its credentials.
+
+Serialize identity-sensitive replay until reliable isolation has been demonstrated.
+
+If final request identity or job completion cannot be observed, expose that limitation and do not accept a definitive result.
+
+## 10. Identity, credentials, and session management
+
+Separate model tokens from authentication tokens throughout the code and documentation.
+
+Create opaque identity handles, such as high-user and low-user.
+
+Protected state includes:
+
+- Credential references.
+- Cookies and tokens.
+- Browser storage where required.
+- CSRF/session-bound values.
+- Authenticated account identifier.
+- Role and tenant.
+- Session generation.
+- Last verification time.
+- Expiry metadata where available.
+
+Requirements:
+
+- Raw secrets stay outside ordinary model context.
+- Evidence provided to the model is redacted.
+- Raw evidence containing secrets is access-controlled and protected at rest.
+- Restrict credential access to the components that need it.
+- Never silently change acting identity.
+- Bind API request clients and browser pages explicitly.
+- Expose deliberately manipulated authentication only through dedicated, policy-controlled testing capabilities.
+
+### Expiry handling
+
+Use application-specific health signals.
+
+Do not interpret every 401, 403, or redirect as session expiry.
+
+Recovery sequence:
+
+1. Pause dependent actions for the identity.
+2. Perform a safe authentication/identity check.
+3. Acquire a per-identity refresh lock.
+4. Refresh or reauthenticate through the configured authorized flow.
+5. Confirm account, role, and tenant.
+6. Increment session generation.
+7. Renew session-bound prerequisites.
+8. Invalidate affected prerequisites.
+9. Resume, restart the experiment, or block as appropriate.
+
+A session generation records lineage; it does not prove ongoing validity.
+
+If login requires MFA, CAPTCHA, or operator action, pause and hand off. Do not bypass the challenge or switch accounts.
+
+Human takeover requires an execution lock. Revalidate identity and relevant state after handback.
+
+## 11. Context-window and model-token management
+
+Explicitly handle context truncation.
+
+Blindly removing older input can delete critical scenario facts. Do not rely on a framework silently dropping oldest messages.
+
+Before each model call:
+
+1. Resolve the chosen model's context and output limits.
+2. Reserve output capacity and protocol/tool overhead.
+3. Count assembled input with provider-appropriate tooling where available.
+4. Apply a conservative safety margin.
+5. Construct a bounded input packet.
+6. Checkpoint and rebuild before overflow.
+7. Handle context-size rejection by rebuilding—not blindly retrying.
+
+Account for tool schemas, tool results, and provider-specific accounting where exposed.
+
+Never claim exact token accounting if the provider does not supply it.
+
+### Required context packet
+
+- Stable instructions and scope.
+- Current task and completion criteria.
+- Critical identity, ownership, tenant, and object relationships.
+- Current hypothesis and uncertainty.
+- Relevant prerequisite status.
+- Latest validated checkpoint.
+- Relevant evidence excerpts with references.
+- Pending jobs.
+- Session status.
+- Remaining budgets.
+- Relevant tool schemas.
+- Bounded recent history.
+
+Pin critical scenario facts. Semantic retrieval alone is insufficient.
+
+### Durable checkpoint
+
+Store:
+
+- Executed versus planned actions.
+- Observations versus interpretations.
+- Confirmed facts versus assumptions.
+- Pending versus completed jobs.
+- Identity/session lineage.
+- Next intended action.
+- Missing evidence and limitations.
+
+Version checkpoints and validate their references.
+
+Models cannot overwrite immutable requests, evidence, or execution receipts.
+
+After rebuilding context, validate required scenario fields deterministically. If missing, recover them or pause.
+
+Preserve valid tool-call/result message structure.
+
+Large artifacts remain stored in full. Return bounded excerpts labeled as excerpts, with retrieval capabilities.
+
+Compaction and retrieval consume budget and must be accounted for.
+
+A malformed, incomplete, or output-truncated model response must not be treated as a valid action or completion submission.
+
+## 12. Budget management
+
+Track independently:
+
+- Input/output model usage.
+- Monetary spend.
+- Context capacity.
+- Tool calls.
+- Target requests.
+- Runtime.
+- Concurrency.
+- Retry allowances.
+- Verification reserve.
+- Checkpoint and closeout reserve.
+
+Support run-level, task-level, and action-level budgets.
+
+For A and B, support task allocations plus a shared reserve.
+
+Before expensive work, reserve estimated capacity for execution, result inspection, and closeout.
+
+Use conservative pre-call reservations and reconcile with actual usage afterward. Explain any limits on exact monetary hard caps caused by provider accounting.
+
+Restore spend and active reservations after restart.
+
+Include testing, verification, triage, compaction, and report-generation model calls.
+
+When exhausted, record an honest inconclusive or blocked outcome with missing coverage.
+
+Do not raise traffic rates to meet a deadline.
+
+## 13. Central rate and traffic control
+
+Rate limiting must cover actual outbound requests—not merely tool invocations.
+
+Support:
+
+- Per-run totals.
+- Per-target/application limits.
+- Per-account/session limits.
+- Endpoint-specific restrictions.
+- Concurrent connection/request caps.
+- Tool/job pacing.
+- Burst limits.
+- Retry budgets.
+- Backoff and applicable Retry-After handling.
+
+Count browser subresources, redirects, and retries.
+
+Apply aggregate limits across Playwright, Burp, HTTP clients, and other tools.
+
+Use enforced egress mediation where possible. For integrations that cannot be mediated, verify tool-native controls or refuse execution when required limits cannot be enforced.
+
+Expose enforcement coverage and unsupported protocols explicitly.
+
+Do not imply an HTTP proxy controls raw sockets, DNS, or unsupported traffic automatically.
+
+Pause on account-lockout signals, sustained throttling, or instability.
+
+Do not rotate identities or addresses to evade rate restrictions.
+
+Disable response caching for identity-sensitive authorization experiments by default. Any caching must be explicitly partitioned and justified.
+
+## 14. Controlled exploitation and technical verification
+
+Before an experiment, record:
+
+- Attacker identity and existing capability.
+- Target object and ownership.
+- Expected security boundary.
+- Required prerequisites.
+- Proposed bounded action.
+- Expected observations.
+- Controls.
+- Approval requirements.
+- Stop conditions.
+- Cleanup requirements.
+
+Use controlled test accounts and minimally sensitive test artifacts where possible.
+
+Require additional approval for actions configured as sensitive or higher risk.
+
+Do not pursue maximum damage. Seek minimum sufficient evidence.
+
+Technical verification evaluates:
+
+- Whether the intended experiment occurred.
+- Whether acting identity was valid.
+- Whether control conditions were satisfied.
+- Whether the expected boundary was crossed.
+- Whether evidence supports the exact conclusion.
+- Reproducibility and unresolved assumptions.
+
+A second model agreeing is not proof.
+
+## 15. Triage and report readiness
+
+Keep these dimensions separate:
+
+- Technical validity.
+- Reproducibility.
+- Confidence.
+- Demonstrated impact.
+- Severity.
+- Program eligibility.
+- Submission status.
+
+The independent reviewer receives original policy, relevant raw evidence, structured claims, prerequisites, and limitations—not only the finder's narrative.
+
+Ask:
+
+- Who is the attacker?
+- What do they already control?
+- What additional unauthorized capability is gained?
+- Which security boundary failed?
+- What harm is demonstrated?
+- Which extensions remain hypothetical?
+- Are conditions realistic?
+- Is the issue within the program's threat model and exclusions?
+
+Physical access is not an automatic rejection. Evaluate incremental capability and program policy.
+
+Possible dispositions:
+
+- Needs more evidence.
+- Expected behavior / no demonstrated security issue.
+- Program-excluded or out of scope.
+- Valid but low impact.
+- Report-ready.
+
+Follow-up work becomes a new bounded scheduler task.
+
+Reports must include:
+
+- Scope and affected component.
+- Preconditions and attacker model.
+- Reproduction steps backed by execution evidence.
+- Expected versus observed behavior.
+- Demonstrated impact.
+- Limitations and untested extensions.
+- Redacted supporting artifacts.
+- Cleanup or retest notes where relevant.
+
+No automatic external submission.
+
+## 16. Additions to the baseline architecture
+
+### Coverage ledger
+
+Track at least:
+
+Asset / endpoint
++ operation
++ bug class
++ acting identity / tenant
++ object ownership relationship
++ tested conditions
++ outcome
++ evidence references
+
+Do not mark an entire domain tested because one endpoint was exercised.
+
+Distinguish:
+
+- Planned.
+- In progress.
+- Tested with result.
+- Not applicable with rationale.
+- Blocked.
+- Inconclusive.
+- Stale.
+
+Avoid manufacturing a complete coverage denominator from unknown application behavior. Report known coverage and its limitations.
+
+### Prerequisite invalidation
+
+Represent dependencies between facts, sessions, objects, and experiments.
+
+Changes may invalidate:
+
+- Pending experiments.
+- Cached assumptions.
+- Reproduction readiness.
+- Current coverage claims.
+
+Do not delete historical evidence. Preserve what was true at execution time and mark current applicability separately.
+
+### Anti-loop detection
+
+Fingerprint:
+
+- Tool.
+- Canonical arguments.
+- Relevant identity.
+- Result or error signature.
+
+Detect repeated unchanged reads, recurring errors, and no-progress patterns.
+
+Distinguish runner-managed polling from agent-generated repeated calls.
+
+Require a changed hypothesis, a different meaningful action, or an explicit blocked/inconclusive outcome after configured thresholds.
+
+### Explicit sandbox boundaries
+
+Workers must not access:
+
+- Database credentials.
+- Model-provider keys unless strictly required.
+- The full credential store.
+- Other tasks' workspaces.
+- Authoritative audit files.
+- Host engine sockets.
+- Unrestricted browser debugging endpoints.
+
+Use restricted users, resource limits, narrowly mounted workspaces, and enforced egress.
+
+Fail closed when required isolation is unavailable.
+
+Cancellation must address subprocess trees and detached children. Report cancellation failures explicitly.
+
+### Evidence-completeness labels
+
+Track capture status separately from execution status:
+
+- COMPLETE.
+- EXCERPT_ONLY.
+- TRUNCATED.
+- METADATA_ONLY.
+- UNAVAILABLE.
+
+Include original/captured sizes and omitted regions where known.
+
+A successful tool run may have incomplete evidence.
+
+Verbatim quote matching can support provenance, but does not independently prove a vulnerability.
+
+### Harness failure tests
+
+Treat the harness itself as a system requiring adversarial testing.
+
+## 17. Data model
+
+Provide migrations and typed models for:
+
+- Runs and immutable configuration versions.
+- Scope rules and approvals.
+- Assets and relationships.
+- Tasks and dependencies.
+- Scenario entities and ownership.
+- Hypotheses, assumptions, and prerequisites.
+- Identities and protected session references.
+- Tool definitions, runs, and background jobs.
+- Events and worker leases.
+- Artifact manifests and evidence references.
+- Checkpoints.
+- Coverage records.
+- Budget reservations and usage.
+- Findings, verification decisions, triage, and reports.
+- Retests.
+
+Use explicit foreign keys and version checks.
+
+Separate model-proposed state from accepted authoritative state.
+
+Implement deduplication deterministically where possible.
+
+## 18. API, CLI, and observability
+
+Expose operator actions for:
+
+- Creating/configuring runs.
+- Approving scope and sensitive actions.
+- Adding test-account references securely.
+- Starting, pausing, resuming, and cancelling.
+- Viewing task/job state.
+- Viewing coverage and limitations.
+- Inspecting evidence completeness.
+- Handling authentication handoffs.
+- Reviewing findings and triage.
+- Exporting redacted reports.
+- Starting retests.
+
+Provide structured logs and correlation IDs.
+
+Show:
+
+- Pending jobs.
+- Current identities and session generations without secrets.
+- Context usage and rebuilds.
+- Spend and reservations.
+- Traffic counts and throttling.
+- Blocked prerequisites.
+- Loop-guard events.
+- Recovery actions.
+- Policy denials.
+
+Apply authentication and access control to operator interfaces. Avoid secrets in URLs and ordinary logs.
+
+## 19. Required tests and acceptance criteria
+
+Implement unit and integration tests proving:
+
+1. B cannot start while sequential A is unfinished.
+2. The model cannot mark a task complete directly.
+3. Returning a background job ID does not satisfy completion.
+4. Partial output cannot be accepted as final evidence.
+5. Worker crashes are reconciled without fabricated success.
+6. Duplicate delivery cannot let a stale worker overwrite current state.
+7. Unknown state-changing outcomes are not blindly retried.
+8. High-user and low-user browser/API sessions remain isolated.
+9. Wrong-account credential replacement is detected in supported integration paths.
+10. A forbidden response is not automatically classified as session expiry.
+11. Refresh is serialized per identity.
+12. Reauthentication revalidates identity and affected prerequisites.
+13. Context rebuilding preserves critical ownership and identity facts.
+14. Missing checkpoint references cause recovery or pause.
+15. Large outputs are labeled and retrievable, not silently truncated.
+16. Context-limit rejection triggers bounded reconstruction.
+17. Budget state survives restart.
+18. Verification and closeout reserves are enforced.
+19. Aggregate traffic limits apply across supported adapters.
+20. Throttling produces bounded backoff.
+21. Out-of-scope redirects and disallowed resolved destinations are blocked.
+22. Prompt injection in target content cannot authorize actions.
+23. Repeated calls/errors trigger loop guards.
+24. Cancellation terminates tracked background work or reports failure.
+25. Discovery does not imply tested coverage.
+26. Session/state changes mark dependent experiments stale.
+27. Incomplete captures cannot support conclusions requiring omitted content.
+28. Triage distinguishes technical validity from impact and eligibility.
+29. Retesting preserves original evidence.
+30. Reports do not invent unexecuted steps or unsupported impact.
+
+Use local fixtures for delayed jobs, partial streams, authentication expiry, identity confusion, redirects, rate limits, and controlled authorization scenarios.
+
+Add contract tests for every tool adapter.
+
+The default CI suite must not require external targets, real credentials, a paid model, or a running Burp instance.
+
+## 20. Implementation process
+
+Work in small vertical slices.
+
+### Phase 1: Foundation
+- Repository inspection.
+- Architecture decision record.
+- Threat model.
+- Schemas/migrations.
+- Typed contracts.
+- Local fixture application.
+
+### Phase 2: Durable execution
+- Scheduler.
+- Tool runner.
+- Evidence publication.
+- Recovery.
+- Completion validation.
+
+### Phase 3: Identity and tools
+- Session manager.
+- Playwright and HTTP adapters.
+- Subfinder adapter.
+- Burp capability discovery and integration boundary.
+
+### Phase 4: Model and context
+- Provider abstraction.
+- Tool selection.
+- Context admission/rebuild.
+- Checkpoints.
+- Budget accounting.
+
+### Phase 5: Enforcement and investigation
+- Sandbox and egress.
+- Traffic governor.
+- Coverage.
+- Prerequisite invalidation.
+- Anti-loop guards.
+- Controlled exploitation and verification.
+
+### Phase 6: Triage and operations
+- Triage.
+- Reporting.
+- Retesting.
+- Operator controls.
+- Full failure-injection tests.
+
+Dependencies may require adjusting implementation order. Preserve the architecture and document the reason.
+
+For each phase:
+- Implement a working slice.
+- Add tests.
+- Run available tests.
+- Document limitations.
+- Do not present mocked integrations as completed production features.
+
+## 21. Deliverables
+
+Provide:
+
+1. Working source code.
+2. Database migrations.
+3. Docker Compose local environment.
+4. Example configuration without secrets.
+5. Local fixture targets and deterministic mock model.
+6. Unit, integration, and adapter contract tests.
+7. Operator API and CLI.
+8. Architecture and sequence diagrams.
+9. Threat model and trust-boundary documentation.
+10. Tool capability/enforcement matrix.
+11. Setup and operational runbook.
+12. Recovery and cancellation procedures.
+13. Example redacted report.
+14. Acceptance-criteria checklist with actual test results.
+15. Explicit list of unsupported or partially implemented capabilities.
+
+## 22. Rules for your implementation response
+
+Start by stating:
+- What already exists in the repository.
+- Proposed module boundaries.
+- Necessary assumptions.
+- The first working vertical slice.
+
+Then implement.
+
+Ask questions only when authorization, credentials, or a non-reversible architectural choice genuinely blocks progress. Otherwise choose reasonable defaults and document them.
+
+Do not:
+- Replace this workflow.
+- Hide missing functionality behind TODOs.
+- Return success from placeholder adapters.
+- Fabricate tool execution, test results, or integration support.
+- Depend on prompts as the only enforcement mechanism.
+- Claim production readiness without showing what was tested.
+
+If you cannot complete everything in one execution, leave a durable implementation checkpoint describing:
+- Completed files and features.
+- Tests actually run.
+- Known failures.
+- Remaining work.
+- Exact next steps.
+
+Build the harness so the same honesty and durability requirements apply to both the security agent and the development process.
